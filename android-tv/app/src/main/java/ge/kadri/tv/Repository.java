@@ -9,15 +9,45 @@ import java.util.regex.*;
 
 /** Read public metadata and direct video sources without running embedded players. */
 public final class Repository {
-    public static final String HOME = "https://mykadri.tv/";
+    private static final String DOMAIN = "mykadri.ai";
+    public static final String HOME = "https://" + DOMAIN + "/";
     public static final String EXAMPLE = HOME + "11881-vijenqvesti-visionquest-2.html";
     private static final Pattern CONFIG = Pattern.compile("\\b(?:movie|playlist|sources)\\s*:\\s*");
-    private static final Set<String> HOSTS = new HashSet<>(Arrays.asList("mykadri.tv", "www.mykadri.tv", "mykadri.com", "www.mykadri.com"));
-    private static final List<String> MEDIA_DOMAINS = Arrays.asList("mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store");
-    public static String pageUrl(String raw) {
+    private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(DOMAIN, "www." + DOMAIN, "mykadri.tv", "www.mykadri.tv", "mykadri.com", "www.mykadri.com"));
+    private static final List<String> MEDIA_DOMAINS = Arrays.asList(DOMAIN, "mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store");
+
+    private static URI checkedPageUri(String raw) {
         URI uri = URI.create(raw.trim());
-        if (!"https".equals(uri.getScheme()) || !HOSTS.contains(uri.getHost()) || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) throw new IllegalArgumentException("ჩაწერე MyKadri-ის HTTPS ბმული.");
-        return uri.toString();
+        String host = uri.getHost();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null || !HOSTS.contains(host.toLowerCase(Locale.ROOT)) || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) throw new IllegalArgumentException("ჩაწერე MyKadri-ის HTTPS ბმული.");
+        return uri;
+    }
+
+    public static String pageUrl(String raw) {
+        URI uri = checkedPageUri(raw);
+        StringBuilder url = new StringBuilder(HOME);
+        if (!uri.getRawPath().isEmpty()) url.append(uri.getRawPath().substring(1));
+        if (uri.getRawQuery() != null) url.append('?').append(uri.getRawQuery());
+        if (uri.getRawFragment() != null) url.append('#').append(uri.getRawFragment());
+        return url.toString();
+    }
+
+    /** Read history and cached TV cards written with any previous site address. */
+    static JSONArray savedCards(String json) {
+        JSONArray result = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        try {
+            JSONArray saved = new JSONArray(json);
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject card = saved.optJSONObject(i);
+                if (card == null) continue;
+                try {
+                    String url = pageUrl(card.optString("url"));
+                    if (seen.add(url)) result.put(card.put("url", url));
+                } catch (IllegalArgumentException ignored) { }
+            }
+        } catch (JSONException ignored) { }
+        return result;
     }
     static String mediaUrl(String raw) {
         try {
@@ -33,13 +63,13 @@ public final class Repository {
         String url = pageUrl(raw);
         for (int n=0; n<5; n++) {
             org.jsoup.Connection.Response r = Jsoup.connect(url).userAgent("Mozilla/5.0 KadriTV/1.0").timeout(25000).maxBodySize(4000000).followRedirects(false).ignoreHttpErrors(true).execute();
-            if (r.statusCode() >= 300 && r.statusCode() < 400 && r.hasHeader("Location")) { url = pageUrl(URI.create(url).resolve(r.header("Location")).toString()); continue; }
+            if (r.statusCode() >= 300 && r.statusCode() < 400 && r.hasHeader("Location")) { url = checkedPageUri(URI.create(url).resolve(r.header("Location")).toString()).toString(); continue; }
             if (r.statusCode() != 200) throw new IllegalStateException("MyKadri მიუწვდომელია (" + r.statusCode() + "). სცადე ხელახლა.");
             return r.parse();
         }
         throw new IllegalStateException("გვერდის გადამისამართება ვერ დასრულდა.");
     }
-    public static JSONObject movie(String url) throws Exception { Document d = fetch(url); return parseMovie(d, d.location()); }
+    public static JSONObject movie(String url) throws Exception { Document d = fetch(url); return parseMovie(d, pageUrl(d.location())); }
     static String text(Document d, String selector) { Element e = d.selectFirst(selector); return e == null ? "" : e.text(); }
     static String meta(Document d, String property) { Element e=d.selectFirst("meta[property=" + property + "]"); return e==null ? "" : e.attr("content"); }
     public static JSONObject parseMovie(Document doc, String url) throws Exception {
@@ -87,13 +117,24 @@ public final class Repository {
         org.jsoup.select.Elements cards=doc.select("article.poster-card, article.landscape-card");
         if(cards.isEmpty())cards=doc.select("article.hero-slide");
         for(Element card:cards) {
-            Element a=card.selectFirst("a.card-media-link, a.card-info, a[href]"), image=card.selectFirst("img"), source=card.selectFirst("source[srcset]");
-            String url=card.hasAttr("data-href")?card.attr("data-href"):(a==null?"":a.absUrl("href"));
+            Element a=card.selectFirst("a.card-media-link, a.card-info, a[href]"), image=card.selectFirst("img");
+            String url=card.hasAttr("data-href")?card.absUrl("data-href"):(a==null?"":a.absUrl("href"));
             try { url=pageUrl(url); } catch(Exception e) { continue; }
             if(!URI.create(url).getPath().endsWith(".html") || !seen.add(url)) continue;
             String title=image==null?"":image.attr("alt");
             if(title.isEmpty()) { Element heading=card.selectFirst(".card-primary-title, .hero-logo"); title=heading==null?"ფილმი":heading.text(); }
-            String picture=source!=null?source.attr("srcset").split("\\s")[0]:(image==null?"":image.hasAttr("data-src")?image.attr("data-src"):image.attr("src"));
+            String picture = "";
+            for (Element source : card.select("source[srcset]")) {
+                String srcset = source.attr("srcset").trim();
+                if (!srcset.isEmpty()) {
+                    picture = srcset.split("\\s+", 2)[0];
+                    break;
+                }
+            }
+            if (picture.isEmpty() && image != null) {
+                picture = image.attr("data-src").trim();
+                if (picture.isEmpty()) picture = image.attr("src");
+            }
             picture=picture.replaceAll("(https://image\\.tmdb\\.org/t/p/)(?:w\\d+|original)/","$1w342/");
             items.put(new JSONObject().put("url",url).put("title",title).put("image",picture));
             if(items.length()>=60) break;

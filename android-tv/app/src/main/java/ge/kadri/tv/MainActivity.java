@@ -167,7 +167,7 @@ public class MainActivity extends Activity {
     }
     private void renderRecentSection(){
         recentSection.removeAllViews();firstRecentCard=null;recentSection.setVisibility(View.GONE);if(!isHomeCatalog()||details)return;
-        JSONArray items;try{items=new JSONArray(getSharedPreferences("library",0).getString("recent","[]"));}catch(JSONException e){return;}
+        JSONArray items=Repository.savedCards(getSharedPreferences("library",0).getString("recent","[]"));
         if(items.length()==0)return;
         TextView label=text("ბოლოს ნანახი",18,WHITE);label.setPadding(0,0,0,dp(12));recentSection.addView(label);
         HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);rail.setClipChildren(false);rail.setClipToPadding(false);rail.setPadding(dp(3),dp(4),dp(3),dp(8));
@@ -227,7 +227,21 @@ public class MainActivity extends Activity {
             if(position>20000)new AlertDialog.Builder(this).setTitle("გააგრძელებ ყურებას?").setMessage("შენახული დრო: "+position/60000+" წუთი").setPositiveButton("გაგრძელება",(d,w)->start.run()).setNegativeButton("თავიდან",(d,w)->{getSharedPreferences("progress",0).edit().remove(key).apply();start.run();}).show();else start.run();
         }catch(Exception e){toast("ვიდეოს გახსნა ვერ მოხერხდა.");}
     }
-    private void saveRecent(JSONObject item){try{JSONArray old=new JSONArray(getSharedPreferences("library",0).getString("recent","[]")),next=new JSONArray();next.put(new JSONObject().put("title",item.optString("title")).put("url",item.optString("url")).put("image",item.optString("image")));for(int i=0;i<old.length()&&next.length()<30;i++)if(!old.getJSONObject(i).optString("url").equals(item.optString("url")))next.put(old.getJSONObject(i));getSharedPreferences("library",0).edit().putString("recent",next.toString()).apply();refreshHomeRecent();}catch(Exception ignored){}}
+    private void saveRecent(JSONObject item) {
+        SharedPreferences library = getSharedPreferences("library", 0);
+        JSONArray previous = Repository.savedCards(library.getString("recent", "[]"));
+        JSONArray next = new JSONArray();
+        try {
+            String url = item.getString("url");
+            next.put(new JSONObject().put("title", item.optString("title")).put("url", url).put("image", item.optString("image")));
+            for (int i = 0; i < previous.length() && next.length() < 30; i++) {
+                JSONObject card = previous.getJSONObject(i);
+                if (!url.equals(card.optString("url"))) next.put(card);
+            }
+            library.edit().putString("recent", next.toString()).apply();
+            refreshHomeRecent();
+        } catch (JSONException ignored) { }
+    }
     private void refreshHomeRecent(){android.content.Context app=getApplicationContext();io.execute(()->{try{HomeRecommendations.syncRecent(app);}catch(Exception error){android.util.Log.w("KadriHome","Could not update recent home cards",error);}});}
     private void backToCatalog(){++generation;details=false;playerReturnFocus=null;searchInput.setText(query);if(catalogItems.length()==0)loadCatalog(query,selectedCategory);else renderCatalog(catalogItems);}
     private void loadImage(ImageView view,String url){

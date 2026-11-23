@@ -118,7 +118,6 @@ async function castMovie() {
 }
 async function control(action, value) { try { renderStatus(await api('control', { action, value })); } catch (error) { showMessage(error.message, true); } }
 $('link-form').addEventListener('submit', e => { e.preventDefault(); openMovie($('movie-url').value); });
-$('example-button').addEventListener('click', () => openMovie('https://mykadri.tv/11881-vijenqvesti-visionquest-2.html'));
 $('season').addEventListener('change', refreshLanguages); $('language').addEventListener('change', refreshSources);
 $('cast-button').addEventListener('click', castMovie); $('device-button').addEventListener('click', showDevices);
 $('close-dialog').addEventListener('click', () => { pendingCast = false; $('devices-dialog').close(); });
@@ -132,5 +131,12 @@ $('stop').addEventListener('click', () => control('stop')); $('backward').addEve
 $('forward').addEventListener('click', () => control('seek', (status.time || 0) + 10));
 $('seek').addEventListener('change', () => control('seek', Number($('seek').value)));
 $('volume').addEventListener('change', () => control('volume', Number($('volume').value) / 100));
-async function init() { try { const bootstrap = await api('bootstrap'); token = bootstrap.token; await Promise.all([catalog(), poll()]); } catch (error) { showMessage(error.message, true); } }
+async function init() {
+  try {
+    const bootstrap = await api('bootstrap');
+    token = bootstrap.token;
+    $('example-button').addEventListener('click', () => openMovie(bootstrap.example));
+    await Promise.all([catalog(), poll()]);
+  } catch (error) { showMessage(error.message, true); }
+}
 init();

@@ -29,16 +29,26 @@ final class HomeRecommendations {
         if(Build.VERSION.SDK_INT<26)return;
         schedule(context);
         SharedPreferences prefs=context.getSharedPreferences("tvhome",0);
-        if(prefs.contains("suggestions")&&System.currentTimeMillis()-prefs.getLong("lastUpdate",0)<INTERVAL)return;
+        if(hasFreshSuggestions(prefs))return;
         context.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(REFRESH_JOB,new ComponentName(context,RecommendationJobService.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setOverrideDeadline(0).build());
     }
     static void refresh(Context context) throws Exception {sync(context,Repository.catalog(""));}
 
+    private static boolean hasFreshSuggestions(SharedPreferences prefs) {
+        return prefs.contains("suggestions")
+            && Repository.HOME.equals(prefs.getString("suggestionSource", ""))
+            && System.currentTimeMillis() - prefs.getLong("lastUpdate", 0) < INTERVAL;
+    }
+
     static List<JSONObject> pick(JSONArray recent,JSONArray suggestions,Set<String> hidden) {
         LinkedHashMap<String,JSONObject> unique=new LinkedHashMap<>();
+        Set<String> hiddenUrls = new HashSet<>();
+        for (String url : hidden) {
+            try { hiddenUrls.add(Repository.pageUrl(url)); } catch (IllegalArgumentException ignored) { }
+        }
         for(JSONArray items:new JSONArray[]{recent,suggestions})for(int i=0;i<items.length()&&unique.size()<12;i++){
             JSONObject item=items.optJSONObject(i);if(item==null)continue;
-            try{String url=Repository.pageUrl(item.optString("url"));java.net.URI image=java.net.URI.create(item.optString("image"));if(!hidden.contains(url)&&"https".equals(image.getScheme())&&image.getHost()!=null&&image.getUserInfo()==null&&!item.optString("title").trim().isEmpty()&&!unique.containsKey(url))unique.put(url,item);}catch(Exception ignored){}
+            try{String url=Repository.pageUrl(item.optString("url"));java.net.URI image=java.net.URI.create(item.optString("image"));if(!hiddenUrls.contains(url)&&"https".equals(image.getScheme())&&image.getHost()!=null&&image.getUserInfo()==null&&!item.optString("title").trim().isEmpty()&&!unique.containsKey(url))unique.put(url,item);}catch(Exception ignored){}
         }
         return new ArrayList<>(unique.values());
     }
@@ -46,9 +56,9 @@ final class HomeRecommendations {
     static synchronized void sync(Context context,JSONArray catalog) throws Exception {
         if(Build.VERSION.SDK_INT<26)return;
         SharedPreferences prefs=context.getSharedPreferences("tvhome",0);
-        if(catalog.length()>0&&(!prefs.contains("suggestions")||System.currentTimeMillis()-prefs.getLong("lastUpdate",0)>=INTERVAL)){
+        if(catalog.length()>0&&!hasFreshSuggestions(prefs)){
             List<JSONObject> suggestions=new ArrayList<>();for(int i=0;i<catalog.length();i++){JSONObject item=catalog.optJSONObject(i);if(item!=null)suggestions.add(item);}Collections.shuffle(suggestions);
-            prefs.edit().putString("suggestions",new JSONArray(suggestions).toString()).putLong("lastUpdate",System.currentTimeMillis()).apply();
+            prefs.edit().putString("suggestions",new JSONArray(suggestions).toString()).putString("suggestionSource",Repository.HOME).putLong("lastUpdate",System.currentTimeMillis()).apply();
         }
         publish(context);
     }
@@ -58,14 +68,12 @@ final class HomeRecommendations {
         if(Build.VERSION.SDK_INT>=26)publish(context);
     }
 
-    private static JSONArray array(String value){try{return new JSONArray(value);}catch(JSONException ignored){return new JSONArray();}}
-
     private static void publish(Context context) throws Exception {
         SharedPreferences prefs=context.getSharedPreferences("tvhome",0);
         long channel=ensureChannel(context);
         Set<String> hidden=new HashSet<>(prefs.getStringSet("hidden",Collections.emptySet()));
-        JSONArray recent=array(context.getSharedPreferences("library",0).getString("recent","[]"));
-        List<JSONObject> chosen=pick(recent,array(prefs.getString("suggestions","[]")),hidden);if(chosen.isEmpty())return;
+        JSONArray recent=Repository.savedCards(context.getSharedPreferences("library",0).getString("recent","[]"));
+        List<JSONObject> chosen=pick(recent,Repository.savedCards(prefs.getString("suggestions","[]")),hidden);if(chosen.isEmpty())return;
         Set<String> recentUrls=new HashSet<>();for(int i=0;i<recent.length();i++){JSONObject item=recent.optJSONObject(i);if(item!=null)recentUrls.add(item.optString("url"));}
         ContentResolver resolver=context.getContentResolver();Map<String,Long> existing=new HashMap<>();
         try(Cursor cursor=resolver.query(TvContract.buildPreviewProgramsUriForChannel(channel),new String[]{"_id",TvContract.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID},null,null,null)){

@@ -75,7 +75,8 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(movie["notice"])
 
     def test_untrusted_urls_rejected(self):
-        for url in ["http://mykadri.tv/a", "https://mykadri.tv.evil.test/", "https://127.0.0.1/", "https://user@mykadri.tv/", "https://mykadri.tv:8000/"]:
+        for url in ["http://mykadri.tv/a", "https://mykadri.tv.evil.test/", "https://127.0.0.1/", "https://user@mykadri.tv/", "https://mykadri.tv:8000/",
+                    "https://mykadri.ai.evil.test/", "http://mykadri.ai/", "https://user@mykadri.ai/", "https://mykadri.ai:8000/"]:
             with self.subTest(url=url), self.assertRaises(ValueError):
                 page_url(url)
         self.assertIsNone(media_url("https://evil.test/a.m3u8"))
@@ -85,11 +86,33 @@ class ParserTest(unittest.TestCase):
         with patch("mykadri.requests.get", return_value=response), self.assertRaises(ValueError):
             fetch_page(EXAMPLE)
 
+    def test_old_bookmark_fetches_current_site_directly_and_preserves_encoding(self):
+        path = "/123-%E1%83%90.html?q=a%26b#player"
+        current = "https://mykadri.ai" + path
+        redirected = "https://www.mykadri.ai" + path
+        redirect = Mock(is_redirect=True, headers={"Location": redirected})
+        result = Mock(is_redirect=False, url=redirected, content=b"movie", text="movie")
+        with patch("mykadri.requests.get", side_effect=[redirect, result]) as get:
+            self.assertEqual(fetch_page("https://www.mykadri.com:443" + path), ("movie", current))
+        self.assertEqual([call.args[0] for call in get.call_args_list], [current, redirected])
+
     def test_catalog_deduplicates(self):
         html = (FIXTURES / "home.html").read_text()
-        items = parse_catalog(html + html)
+        items = parse_catalog(html.replace("https://mykadri.tv/", "https://mykadri.ai/") + html)
         self.assertEqual(len(items), 6)
+        self.assertTrue(all(x["url"].startswith("https://mykadri.ai/") for x in items))
         self.assertTrue(all("w342" in x["image"] for x in items))
+
+    def test_relative_hero_link_uses_the_current_page(self):
+        html = "<article class='hero-slide' data-href='123-film.html'><img alt='ფილმი'></article>"
+        cards = parse_catalog(html, "https://mykadri.ai/list/")
+        self.assertEqual(cards[0]["url"], "https://mykadri.ai/list/123-film.html")
+
+    def test_blank_poster_sources_fall_back_without_dropping_cards(self):
+        cards = parse_catalog((FIXTURES / "catalog-poster-fallback.html").read_text())
+        self.assertEqual([card["image"] for card in cards], [
+            "https://img.mykadri.click/first.jpg", "https://image.tmdb.org/t/p/w342/second.jpg"
+        ])
 
 
 class ApiTest(unittest.TestCase):

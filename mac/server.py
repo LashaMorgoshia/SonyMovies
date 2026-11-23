@@ -71,8 +71,8 @@ def bootstrap():
 def catalog():
     term = request.args.get("q", "").strip()[:150]
     params = {"do": "search", "subaction": "search", "story": term} if term else None
-    html, _ = fetch_page(HOME, params)
-    return jsonify(items=parse_catalog(html))
+    html, url = fetch_page(HOME, params)
+    return jsonify(items=parse_catalog(html, url))
 
 
 @app.post("/api/resolve")

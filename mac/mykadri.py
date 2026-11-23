@@ -6,25 +6,31 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-HOME = "https://mykadri.tv/"
+DOMAIN = "mykadri.ai"
+HOME = f"https://{DOMAIN}/"
 EXAMPLE = HOME + "11881-vijenqvesti-visionquest-2.html"
-PAGE_HOSTS = {"mykadri.tv", "www.mykadri.tv", "mykadri.com", "www.mykadri.com"}
+PAGE_HOSTS = {DOMAIN, f"www.{DOMAIN}", "mykadri.tv", "www.mykadri.tv", "mykadri.com", "www.mykadri.com"}
 # MyKadri publishes direct video on its own CDN domains and JustFile.
-MEDIA_DOMAINS = ("mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store")
+MEDIA_DOMAINS = (DOMAIN, "mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store")
 AGENT = "Mozilla/5.0 KadriTV/1.0"
 
 
-def page_url(url):
+def _checked_page_parts(url):
     parts = urlsplit(str(url).strip())
-    if parts.scheme != "https" or parts.hostname not in PAGE_HOSTS or parts.port not in (None, 443) or parts.username:
+    if parts.scheme != "https" or parts.hostname not in PAGE_HOSTS or parts.port not in (None, 443) or parts.username is not None:
         raise ValueError("ჩასვი MyKadri-ის HTTPS ბმული.")
-    return parts.geturl()
+    return parts
+
+
+def page_url(url):
+    parts = _checked_page_parts(url)
+    return parts._replace(netloc=DOMAIN, path=parts.path or "/").geturl()
 
 
 def media_url(url):
     parts = urlsplit(str(url).strip())
     host = parts.hostname or ""
-    if parts.scheme != "https" or parts.username or parts.port not in (None, 443):
+    if parts.scheme != "https" or parts.username is not None or parts.port not in (None, 443):
         return None
     if not any(host == d or host.endswith("." + d) for d in MEDIA_DOMAINS):
         return None
@@ -39,13 +45,13 @@ def fetch_page(url, params=None):
         response = requests.get(url, params=params, headers={"User-Agent": AGENT}, timeout=(8, 25), allow_redirects=False)
         params = None
         if response.is_redirect:
-            url = page_url(urljoin(url, response.headers["Location"]))
+            url = _checked_page_parts(urljoin(url, response.headers["Location"])).geturl()
             continue
         response.raise_for_status()
         if len(response.content) > 4_000_000:
             raise ValueError("გვერდი ზედმეტად დიდია.")
         response.encoding = "utf-8"
-        return response.text, response.url
+        return response.text, page_url(response.url)
     raise ValueError("MyKadri-ის გადამისამართება ვერ დასრულდა.")
 
 
@@ -103,7 +109,7 @@ def parse_movie(html, url):
             "notice": "" if entries else "ამ გვერდზე პირდაპირი ქართული ვიდეონაკადი ვერ მოიძებნა. გარე ჩაშენებული ფლეერები ჯერ არ არის მხარდაჭერილი."}
 
 
-def parse_catalog(html):
+def parse_catalog(html, base_url=HOME):
     soup = BeautifulSoup(html, "html.parser")
     result, seen = [], set()
     cards = soup.select("article.poster-card, article.landscape-card") or soup.select("article.hero-slide")
@@ -111,7 +117,7 @@ def parse_catalog(html):
         link = card.select_one("a.card-media-link, a.card-info, a[href]")
         url = card.get("data-href") or (link.get("href") if link else "")
         try:
-            url = page_url(urljoin(HOME, url))
+            url = page_url(urljoin(base_url, url))
         except ValueError:
             continue
         if not urlsplit(url).path.endswith(".html") or url in seen:
@@ -119,9 +125,15 @@ def parse_catalog(html):
         seen.add(url)
         title = card.select_one(".card-primary-title, .hero-logo")
         image = card.select_one("img")
-        source = card.select_one("source[srcset]")
         name = image.get("alt", "") if image else ""
-        picture = source.get("srcset", "").split()[0] if source else (image.get("data-src") or image.get("src", "") if image else "")
+        picture = ""
+        for source in card.select("source[srcset]"):
+            candidates = source["srcset"].split()
+            if candidates:
+                picture = candidates[0]
+                break
+        if not picture and image:
+            picture = image.get("data-src", "").strip() or image.get("src", "")
         picture = re.sub(r"(https://image\.tmdb\.org/t/p/)(?:w\d+|original)/", r"\g<1>w342/", picture)
         result.append({"url": url, "title": name or (title.get_text(" ", strip=True) if title else "ფილმი"), "image": picture})
     return result[:60]

@@ -15,7 +15,20 @@ public class DiscoveryTest {
     }
     @Test public void singleRenditionDoesNotInventHigherQualities(){assertTrue(VideoQuality.parseHeights("#EXTM3U\n#EXTINF:4,\nvideo.ts\n").isEmpty());}
     @Test public void launcherMovieLinkRoundTripsThePageUrl(){
-        String url="https://mykadri.tv/2717-guardians.html?lang=geo&source=1";assertEquals(url,DeepLinks.movieUrl(DeepLinks.movie(url)));
+        String url="https://mykadri.ai/2717-guardians.html?lang=geo&source=1";assertEquals(url,DeepLinks.movieUrl(DeepLinks.movie(url)));
+        assertEquals(url,DeepLinks.movieUrl("kadritv://movie?url=https%3A%2F%2Fmykadri.tv%2F2717-guardians.html%3Flang%3Dgeo%26source%3D1"));
+    }
+    @Test public void oldAndNewBookmarksKeepTheFirstEntryAndEncodedUrlParts() throws Exception {
+        String path = "/123-%E1%83%90.html?q=a%26b#player";
+        JSONArray stored = new JSONArray()
+            .put(movie(1).put("title", "recent").put("url", "https://www.mykadri.com:443" + path))
+            .put(movie(1).put("url", "https://mykadri.ai" + path))
+            .put(movie(2));
+        JSONArray cards = Repository.savedCards(stored.toString());
+        assertEquals(2, cards.length());
+        assertEquals("recent", cards.getJSONObject(0).getString("title"));
+        assertEquals("https://mykadri.ai" + path, cards.getJSONObject(0).getString("url"));
+        assertEquals(movie(2).getString("url"), cards.getJSONObject(1).getString("url"));
     }
     @Test public void launcherLinksRejectForeignWebsitesAndLocalFiles(){
         for(String link:new String[]{"kadritv://movie?url=https%3A%2F%2Fevil.test%2Fmovie","kadritv://movie?url=file%3A%2F%2F%2Fdata%2Flocal","kadritv://movie?url=https%3A%2F%2Fmykadri.tv%2Fa.html&url=https%3A%2F%2Fmykadri.tv%2Fb.html"}){
@@ -55,5 +68,5 @@ public class DiscoveryTest {
         assertEquals(Arrays.asList(8,5,3,1),Arrays.asList(id(chosen.get(0)),id(chosen.get(1)),id(chosen.get(2)),id(chosen.get(3))));
     }
     private int id(JSONObject item){return Integer.parseInt(item.optString("url").split("/")[3].split("-")[0]);}
-    private JSONObject movie(int id) throws Exception{return new JSONObject().put("title","Movie "+id).put("url","https://mykadri.tv/"+id+"-movie.html").put("image","https://image.tmdb.org/t/p/w342/a"+id+".jpg");}
+    private JSONObject movie(int id) throws Exception{return new JSONObject().put("title","Movie "+id).put("url",Repository.HOME+id+"-movie.html").put("image","https://image.tmdb.org/t/p/w342/a"+id+".jpg");}
 }

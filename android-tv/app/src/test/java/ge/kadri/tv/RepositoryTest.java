@@ -48,13 +48,28 @@ public class RepositoryTest {
         for(String url:new String[]{"https://justfile.store.evil.test/a.m3u8","https://notjustfile.store/a.m3u8","http://cdn2.justfile.store/a.m3u8","https://user@cdn2.justfile.store/a.m3u8","https://cdn2.justfile.store:8000/a.m3u8"})assertNull(Repository.mediaUrl(url));
     }
     @Test public void catalogDoesNotDuplicateMovies() throws Exception {
-        String html=fixture("home.html");assertEquals(6,Repository.parseCatalog(Jsoup.parse(html+html,Repository.HOME)).length());
+        String oldCatalog = fixture("home.html");
+        String newCatalog = oldCatalog.replace("https://mykadri.tv/", "https://mykadri.ai/");
+        JSONArray items = Repository.parseCatalog(Jsoup.parse(newCatalog + oldCatalog, Repository.HOME));
+        assertEquals(6, items.length());
+        for (int i = 0; i < items.length(); i++) assertTrue(items.getJSONObject(i).getString("url").startsWith("https://mykadri.ai/"));
+    }
+    @Test public void relativeHeroMovieLinksUseThePageAddress() throws Exception {
+        String html = "<article class='hero-slide' data-href='123-film.html'><img alt='ფილმი'></article>";
+        JSONArray items = Repository.parseCatalog(Jsoup.parse(html, "https://mykadri.ai/list/"));
+        assertEquals("https://mykadri.ai/list/123-film.html", items.getJSONObject(0).getString("url"));
+    }
+    @Test public void blankPosterSourcesFallBackWithoutDroppingCards() throws Exception {
+        JSONArray items = Repository.parseCatalog(Jsoup.parse(fixture("catalog-poster-fallback.html"), Repository.HOME));
+        assertEquals(2, items.length());
+        assertEquals("https://img.mykadri.click/first.jpg", items.getJSONObject(0).getString("image"));
+        assertEquals("https://image.tmdb.org/t/p/w342/second.jpg", items.getJSONObject(1).getString("image"));
     }
     @Test public void categorySelectionLoadsItsOwnCatalogueInsteadOfTheHomePage() throws Exception {
         CatalogCategory series=CatalogCategory.ITEMS.stream().filter(c->c.title.equals("სერიალები")).findFirst().get();
         CatalogCategory comedy=CatalogCategory.ITEMS.stream().filter(c->c.title.equals("კომედია")).findFirst().get();
-        assertEquals("https://mykadri.tv/serialebi_qartulad/",Repository.catalogUrl("",series));
-        assertEquals("https://mykadri.tv/filmebiqartulad/komedia/",Repository.catalogUrl("  ",comedy));
+        assertEquals("https://mykadri.ai/serialebi_qartulad/",Repository.catalogUrl("",series));
+        assertEquals("https://mykadri.ai/filmebiqartulad/komedia/",Repository.catalogUrl("  ",comedy));
         assertEquals(Repository.HOME,Repository.catalogUrl("",CatalogCategory.ALL));
     }
     @Test public void searchRemainsGlobalAfterSelectingACategoryAndEncodesTheQuery() throws Exception {
@@ -64,7 +79,7 @@ public class RepositoryTest {
         assertEquals(query,java.net.URLDecoder.decode(url.split("story=",2)[1],"UTF-8"));
     }
     @Test public void externalAndLocalUrlsAreRejected() {
-        for(String url:new String[]{"http://mykadri.tv/", "https://mykadri.tv.evil.test/", "https://127.0.0.1/", "https://user@mykadri.tv/"}) {try{Repository.pageUrl(url);fail(url);}catch(IllegalArgumentException expected){}}
+        for(String url:new String[]{"http://mykadri.tv/", "https://mykadri.tv.evil.test/", "https://127.0.0.1/", "https://user@mykadri.tv/", "https://mykadri.ai.evil.test/", "http://mykadri.ai/", "https://user@mykadri.ai/", "https://mykadri.ai:8000/"}) {try{Repository.pageUrl(url);fail(url);}catch(IllegalArgumentException expected){}}
         assertNull(Repository.mediaUrl("https://evil.test/a.m3u8"));
     }
     @Test public void embedOnlyHasNoInventedSource() throws Exception {assertEquals(0,Repository.parseMovie(Jsoup.parse("<h1>ფილმი</h1><iframe src='https://example.test/embed'></iframe>"),Repository.EXAMPLE).getJSONArray("sources").length());}
