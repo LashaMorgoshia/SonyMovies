@@ -131,13 +131,38 @@ class ApiTest(unittest.TestCase):
 
     def test_resolve_and_cast_uses_server_source(self):
         html = (FIXTURES / "visionquest.html").read_text()
-        with patch("server.fetch_page", return_value=(html, EXAMPLE)):
+        with patch("mykadri._page_response", return_value=Mock(text=html, url=EXAMPLE)):
             r = self.client.post("/api/resolve", base_url=self.base, headers=self.headers, json={"url": EXAMPLE})
         self.assertEqual(r.status_code, 200)
         with patch.object(server.manager, "play", return_value={"connected": True}) as play:
             r = self.client.post("/api/cast", base_url=self.base, headers=self.headers, json={"url": EXAMPLE, "sourceId": "0", "mediaUrl": "http://evil.test"})
             self.assertEqual(r.status_code, 200)
             self.assertTrue(play.call_args.args[1]["url"].startswith("https://cdn2.mykadri.net/"))
+
+    def test_village_resolves_with_the_page_session_and_returns_a_native_source(self):
+        url = "https://mykadri.ai/3062-saidumlo-tye-the-village.html"
+        html = (FIXTURES / "village.html").read_text()
+        payload = (FIXTURES / "village-languages.json").read_bytes()
+        with patch("mykadri.requests.Session") as session:
+            client = session.return_value.__enter__.return_value
+            client.get.return_value = Mock(is_redirect=False, content=html.encode(), text=html, url=url)
+            client.post.return_value = Mock(status_code=200, content=payload)
+            client.post.return_value.json.return_value = json.loads(payload)
+            result = self.client.post("/api/resolve", base_url=self.base, headers=self.headers, json={"url": url})
+        self.assertEqual(result.status_code, 200)
+        movie = result.get_json()
+        self.assertEqual(movie["title"], "საიდუმლო ტყე")
+        self.assertEqual(len(movie["sources"]), 1)
+        source = movie["sources"][0]
+        self.assertEqual((source["language"], source["quality"], source["contentType"]), ("ქართული", "720p", "application/x-mpegURL"))
+        self.assertEqual(source["url"], json.loads(payload)["languages"][0]["sources"][0]["file"])
+        client.post.assert_called_once()
+        lookup = client.post.call_args
+        self.assertEqual(lookup.args[0], "https://mykadri.ai/engine/plugins/jwp-fields/api/episode.php")
+        self.assertEqual(lookup.kwargs["data"], {"token": "v3_fixture_village"})
+        self.assertEqual(lookup.kwargs["headers"]["Referer"], url)
+        self.assertEqual(lookup.kwargs["headers"]["X-JWP-Episode"], "1")
+        self.assertFalse(lookup.kwargs["allow_redirects"])
 
 
 class CastTest(unittest.TestCase):

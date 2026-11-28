@@ -1,0 +1,14 @@
+{
+  "languages": [
+    {
+      "label": "ქართული",
+      "sources": [
+        {
+          "label": "720p",
+          "type": "hls",
+          "file": "https://storage.mykadricdn.store/fixture/village.m3u8?md5=fixture&expires=123&sid=fixture"
+        }
+      ]
+    }
+  ]
+}

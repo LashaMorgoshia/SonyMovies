@@ -13,7 +13,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.serving import make_server
 
 from casting import CastManager
-from mykadri import HOME, EXAMPLE, fetch_page, page_url, parse_movie, parse_catalog
+from mykadri import HOME, EXAMPLE, fetch_movie, fetch_page, parse_catalog
 
 PORT = int(os.environ.get("KADRI_PORT", "8765"))
 BASE = Path(__file__).resolve().parent
@@ -77,9 +77,8 @@ def catalog():
 
 @app.post("/api/resolve")
 def resolve():
-    html, url = fetch_page(page_url(request.get_json()["url"]))
-    movie = parse_movie(html, url)
-    movies[url] = movie
+    movie = fetch_movie(request.get_json()["url"])
+    movies[movie["url"]] = movie
     return jsonify(movie)
 
 

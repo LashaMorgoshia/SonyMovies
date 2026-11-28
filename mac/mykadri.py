@@ -13,6 +13,7 @@ PAGE_HOSTS = {DOMAIN, f"www.{DOMAIN}", "mykadri.tv", "www.mykadri.tv", "mykadri.
 # MyKadri publishes direct video on its own CDN domains and JustFile.
 MEDIA_DOMAINS = (DOMAIN, "mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store")
 AGENT = "Mozilla/5.0 KadriTV/1.0"
+PLAYER_API = "/engine/plugins/jwp-fields/api/episode.php"
 
 
 def _checked_page_parts(url):
@@ -39,10 +40,10 @@ def media_url(url):
     return parts.geturl()
 
 
-def fetch_page(url, params=None):
+def _page_response(client, url, params=None):
     url = page_url(url)
     for _ in range(5):
-        response = requests.get(url, params=params, headers={"User-Agent": AGENT}, timeout=(8, 25), allow_redirects=False)
+        response = client.get(url, params=params, headers={"User-Agent": AGENT}, timeout=(8, 25), allow_redirects=False)
         params = None
         if response.is_redirect:
             url = _checked_page_parts(urljoin(url, response.headers["Location"])).geturl()
@@ -51,11 +52,37 @@ def fetch_page(url, params=None):
         if len(response.content) > 4_000_000:
             raise ValueError("გვერდი ზედმეტად დიდია.")
         response.encoding = "utf-8"
-        return response.text, page_url(response.url)
+        return response
     raise ValueError("MyKadri-ის გადამისამართება ვერ დასრულდა.")
 
 
-def parse_movie(html, url):
+def fetch_page(url, params=None):
+    response = _page_response(requests, url, params)
+    return response.text, page_url(response.url)
+
+
+def _movie_languages(client, page, token):
+    origin = f"https://{_checked_page_parts(page).netloc}"
+    response = client.post(urljoin(page, PLAYER_API), data={"token": token},
+                           headers={"X-JWP-Episode": "1", "Origin": origin, "Referer": page},
+                           timeout=(8, 15), allow_redirects=False)
+    if response.status_code != 200:
+        raise requests.RequestException(f"Movie source lookup returned HTTP {response.status_code}")
+    if len(response.content) <= 256 * 1024:
+        payload = response.json()
+        if isinstance(payload, dict) and isinstance(payload.get("languages"), list) and payload["languages"]:
+            return payload["languages"]
+    raise ValueError("საიტმა ვიდეოს წყარო ვერ მოგვაწოდა. სცადე ხელახლა.")
+
+
+def fetch_movie(url):
+    with requests.Session() as client:
+        client.headers["User-Agent"] = AGENT
+        page = _page_response(client, url)
+        return parse_movie(page.text, page_url(page.url), lambda token: _movie_languages(client, page.url, token))
+
+
+def parse_movie(html, url, load_languages=None):
     soup = BeautifulSoup(html, "html.parser")
     def text(selector, default=""):
         el = soup.select_one(selector)
@@ -86,15 +113,22 @@ def parse_movie(html, url):
                     walk(item, key if key.isdigit() else season, name, label)
 
     decoder = json.JSONDecoder()
+    movie_token = ""
     for script in soup.find_all("script"):
         raw = script.string or script.get_text()
-        for match in re.finditer(r"\b(?:movie|playlist|sources)\s*:\s*", raw):
+        for match in re.finditer(r"\b(movie|playlist|sources)\s*:\s*", raw):
             try:
                 config, _ = decoder.raw_decode(raw[match.end():].lstrip())
+                if not movie_token and match[1] == "movie" and isinstance(config, list) and config:
+                    first = config[0]
+                    if isinstance(first, dict) and isinstance(first.get("_lazyMovie"), str):
+                        movie_token = first["_lazyMovie"]
                 walk(config)
             except (ValueError, TypeError):
                 continue
-    if not entries:
+    if not entries and movie_token and load_languages is not None:
+        walk(load_languages(movie_token))
+    if not entries and not movie_token:
         for raw in re.findall(r'https?[^\s<>"\']+\.(?:m3u8|mp4)(?:\?[^\s<>"\']*)?', html.replace("\\/", "/")):
             source = media_url(raw)
             if source and source not in seen:

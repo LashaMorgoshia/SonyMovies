@@ -38,6 +38,35 @@ public class RepositoryTest {
         assertEquals("https://storage.mykadricdn.store/a.m3u8?md5=test&expires=123&sid=test",Repository.mediaUrl("https://storage.mykadricdn.store/a.m3u8?md5=test&expires=123&sid=test"));
         for(String url:new String[]{"https://mykadricdn.store.evil.test/a.m3u8","https://notmykadricdn.store/a.m3u8","http://storage.mykadricdn.store/a.m3u8","https://user@storage.mykadricdn.store/a.m3u8","https://storage.mykadricdn.store:8000/a.m3u8","https://storage.mykadricdn.store/player.html"})assertNull(Repository.mediaUrl(url));
     }
+    @Test public void villageResolvesThePageTokenToANativeGeorgianSource() throws Exception {
+        JSONArray languages = new JSONObject(fixture("village-languages.json")).getJSONArray("languages");
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(fixture("village.html")),
+            Repository.HOME + "3062-saidumlo-tye-the-village.html", token -> {
+                assertEquals("v3_fixture_village", token);
+                return languages;
+            });
+        assertEquals("საიდუმლო ტყე", movie.getString("title"));
+        assertFalse(movie.getBoolean("externalOnly"));
+        JSONArray sources = movie.getJSONArray("sources");
+        assertEquals(1, sources.length());
+        JSONObject source = sources.getJSONObject(0);
+        assertEquals("ქართული", source.getString("language"));
+        assertEquals("720p", source.getString("quality"));
+        assertEquals(languages.getJSONObject(0).getJSONArray("sources").getJSONObject(0).getString("file"), source.getString("url"));
+    }
+    @Test public void unsupportedLazyMediaCannotTurnAnEmbedOrTrailerIntoAWatchSource() throws Exception {
+        String html = fixture("village.html") + "<video src='https://cdn.mykadri.net/trailer.mp4'></video>";
+        JSONArray languages = new JSONObject(fixture("village-languages.json")).getJSONArray("languages");
+        languages.getJSONObject(0).getJSONArray("sources").getJSONObject(0).put("file", "https://example.test/embed");
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(html), Repository.HOME, token -> languages);
+        assertEquals(0, movie.getJSONArray("sources").length());
+        assertFalse(movie.getBoolean("externalOnly"));
+    }
+    @Test(expected=java.io.IOException.class) public void failedLookupCanBeRetriedFromTheMoviePage() throws Exception {
+        Repository.parseMovie(Jsoup.parse(fixture("village.html")), Repository.HOME, token -> {
+            throw new java.io.IOException("temporary failure");
+        });
+    }
     @Test public void movieWrapperKeepsLanguageAndQuality() throws Exception {
         String html="<h1>ფილმი</h1><script>let x={movie:[{\"label\":\"ინგლისური\",\"sources\":[{\"file\":\"https://cdn2.justfile.store/a.m3u8\",\"label\":\"1080p\"}]}]};</script>";
         JSONArray sources=Repository.parseMovie(Jsoup.parse(html),Repository.EXAMPLE).getJSONArray("sources");assertEquals(1,sources.length());
