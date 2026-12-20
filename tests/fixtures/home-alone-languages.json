@@ -1,0 +1,8 @@
+{
+  "fixture-original": {
+    "languages": [{"label": "ქართული", "sources": [{"type": "hls", "file": "https://storage.mykadricdn.store/fixture/original.m3u8?sid=fixture"}]}]
+  },
+  "fixture-voiceover": {
+    "languages": [{"label": "ქართული", "sources": [{"type": "hls", "file": "https://storage.mykadricdn.store/fixture/voiceover.m3u8?sid=fixture"}]}]
+  }
+}

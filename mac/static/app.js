@@ -14,7 +14,7 @@ async function api(path, data) {
 function option(value, text) { const el = document.createElement('option'); el.value = value; el.textContent = text; return el; }
 function refreshSources() {
   const sources = movie.sources.filter(s => s.season === $('season').value && s.language === $('language').value);
-  $('source').replaceChildren(...sources.map(s => option(s.id, s.episode || s.quality || 'ფილმი')));
+  $('source').replaceChildren(...sources.map(s => option(s.id, s.audioVersion || s.episode || s.quality || 'ფილმი')));
   $('cast-button').disabled = !sources.length;
 }
 function refreshLanguages() {

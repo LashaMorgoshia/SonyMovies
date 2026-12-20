@@ -16,6 +16,7 @@ public final class Repository {
     public static final String EXAMPLE = HOME + "11881-vijenqvesti-visionquest-2.html";
     private static final Pattern CONFIG = Pattern.compile("\\b(movie|playlist|sources)\\s*:\\s*");
     private static final String PLAYER_API = "/engine/plugins/jwp-fields/api/episode.php";
+    private static final String AUDIO_PANEL = ".language-player-panel[data-player-id=dubleaudio]";
     private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(DOMAIN, "www." + DOMAIN, "mykadri.tv", "www.mykadri.tv", "mykadri.com", "www.mykadri.com"));
     private static final List<String> MEDIA_DOMAINS = Arrays.asList(DOMAIN, "mykadri.net", "mykadri.tv", "mykadri.com", "mykadricdn.store", "justfile.store");
 
@@ -108,23 +109,40 @@ public final class Repository {
     static JSONObject parseMovie(Document doc, String url, MovieLanguages loader) throws Exception {
         JSONArray sources = new JSONArray(); Set<String> seen = new HashSet<>();
         String movieToken = "";
+        List<JSONArray> audioGroups = new ArrayList<>();
         for (Element script: doc.select("script")) {
             String raw=script.data(); Matcher m=CONFIG.matcher(raw);
             while(m.find()) {
                 try {
                     Object config = new JSONTokener(raw.substring(m.end())).nextValue();
+                    if ("playlist".equals(m.group(1)) && config instanceof JSONObject && script.closest(AUDIO_PANEL) != null) {
+                        JSONObject playlist = (JSONObject) config;
+                        for (Iterator<String> keys = playlist.keys(); keys.hasNext();) {
+                            JSONArray versions = playlist.optJSONArray(keys.next());
+                            if (versions != null) audioGroups.add(versions);
+                        }
+                        continue;
+                    }
                     if (movieToken.isEmpty() && "movie".equals(m.group(1)) && config instanceof JSONArray) {
                         JSONObject movie = ((JSONArray) config).optJSONObject(0);
                         if (movie != null && movie.opt("_lazyMovie") instanceof String) movieToken = movie.getString("_lazyMovie");
                     }
-                    walk(config, "", "", "ქართული", sources, seen);
+                    walk(config, "", "", "ქართული", "", sources, seen);
                 } catch (JSONException ignored) { }
             }
         }
+        IOException movieFailure = null;
         if (sources.length() == 0 && !movieToken.isEmpty() && loader != null) {
-            walk(loader.load(movieToken), "", "", "ქართული", sources, seen);
+            try {
+                walk(loader.load(movieToken), "", "", "ქართული", "", sources, seen);
+            } catch (IOException error) {
+                movieFailure = error;
+            }
         }
-        if (sources.length()==0 && movieToken.isEmpty()) {
+        addAudioVersions(audioGroups, loader, sources, seen);
+        if (sources.length() == 0 && movieFailure != null) throw movieFailure;
+        boolean hasPlayerConfig = !movieToken.isEmpty() || !audioGroups.isEmpty();
+        if (sources.length()==0 && !hasPlayerConfig) {
             Matcher links=Pattern.compile("https?[^\\s<>\"']+\\.(?:m3u8|mp4)(?:\\?[^\\s<>\"']*)?").matcher(doc.html().replace("\\/", "/"));
             while(links.find()) { String source=mediaUrl(links.group()); if(source!=null && seen.add(source)) sources.put(new JSONObject().put("id",String.valueOf(sources.length())).put("url",source).put("season", "").put("episode", "").put("language", "ქართული").put("quality", "ავტომატური")); }
         }
@@ -136,14 +154,61 @@ public final class Repository {
             String link=iframe.attr("data-src");if(link.isEmpty()||link.equals("about:blank"))link=iframe.attr("src");
             try{URI frame=URI.create(link);if("https".equals(frame.getScheme())&&frame.getHost()!=null)hasEmbeddedPlayer=true;}catch(IllegalArgumentException ignored){}
         }
-        return new JSONObject().put("title",title).put("englishTitle",text(doc,".fullstory-title-en")).put("description",meta(doc,"og:description")).put("image",meta(doc,"og:image")).put("url",url).put("sources",sources).put("externalOnly",sources.length()==0&&movieToken.isEmpty()&&hasEmbeddedPlayer);
+        return new JSONObject().put("title",title).put("englishTitle",text(doc,".fullstory-title-en")).put("description",meta(doc,"og:description")).put("image",meta(doc,"og:image")).put("url",url).put("sources",sources).put("externalOnly",sources.length()==0&&!hasPlayerConfig&&hasEmbeddedPlayer);
     }
-    static void walk(Object value, String season, String episode, String language, JSONArray out, Set<String> seen) throws JSONException {
-        if(value instanceof JSONArray) { JSONArray arr=(JSONArray)value; for(int i=0;i<arr.length();i++) walk(arr.get(i),season,episode,language,out,seen); }
-        else if(value instanceof JSONObject) {
-            JSONObject obj=(JSONObject)value; String label=obj.has("file")?language:obj.optString("label",language), title=obj.optString("title",episode), file=mediaUrl(obj.optString("file"));
-            if(file!=null && seen.add(file+"|"+season+"|"+title+"|"+label)) out.put(new JSONObject().put("id",String.valueOf(out.length())).put("url",file).put("season",season).put("episode",title).put("language",label).put("quality",obj.optString("label","ავტომატური")));
-            Iterator<String> keys=obj.keys(); while(keys.hasNext()) { String key=keys.next(); Object child=obj.get(key); if(child instanceof JSONObject || child instanceof JSONArray) walk(child,key.matches("\\d+")?key:season,title,label,out,seen); }
+
+    // MyKadri's multi-audio movie panel lists alternate recordings as episodes of season 1.
+    private static void addAudioVersions(List<JSONArray> groups, MovieLanguages loader, JSONArray out, Set<String> seen)
+            throws JSONException, IOException {
+        IOException lookupFailure = null;
+        Map<String, JSONArray> loaded = new HashMap<>();
+        for (JSONArray versions : groups) {
+            for (int i = 0; i < versions.length(); i++) {
+                JSONObject version = versions.optJSONObject(i);
+                if (version == null) continue;
+                JSONArray languages = version.optJSONArray("languages");
+                Object rawToken = version.opt("_lazyEpisode");
+                String token = rawToken instanceof String ? (String) rawToken : "";
+                if ((languages == null || languages.length() == 0) && loader != null && !token.isEmpty()) {
+                    try {
+                        if (!loaded.containsKey(token)) loaded.put(token, loader.load(token));
+                        languages = loaded.get(token);
+                    } catch (IOException error) {
+                        lookupFailure = error;
+                        continue;
+                    }
+                }
+                String name = version.optString("title").trim();
+                if (name.isEmpty()) name = "ვერსია " + (i + 1);
+                walk(languages, "", "", "ქართული", name, out, seen);
+            }
+        }
+        if (out.length() == 0 && lookupFailure != null) throw lookupFailure;
+    }
+
+    private static void walk(Object value, String season, String episode, String language, String audioVersion,
+                             JSONArray out, Set<String> seen) throws JSONException {
+        if (value instanceof JSONArray) {
+            JSONArray items = (JSONArray) value;
+            for (int i = 0; i < items.length(); i++) walk(items.get(i), season, episode, language, audioVersion, out, seen);
+            return;
+        }
+        if (!(value instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) value;
+        String label = obj.has("file") ? language : obj.optString("label", language);
+        String title = obj.optString("title", episode);
+        String file = mediaUrl(obj.optString("file"));
+        if (file != null && seen.add(file + "|" + season + "|" + title + "|" + label + "|" + audioVersion)) {
+            JSONObject source = new JSONObject().put("id", String.valueOf(out.length())).put("url", file)
+                .put("season", season).put("episode", title).put("language", label).put("quality", obj.optString("label", "ავტომატური"));
+            if (!audioVersion.isEmpty()) source.put("audioVersion", audioVersion);
+            out.put(source);
+        }
+        for (Iterator<String> keys = obj.keys(); keys.hasNext();) {
+            String key = keys.next();
+            Object child = obj.get(key);
+            if (child instanceof JSONObject || child instanceof JSONArray)
+                walk(child, key.matches("\\d+") ? key : season, title, label, audioVersion, out, seen);
         }
     }
     public static JSONArray catalog(String query) throws Exception {

@@ -52,9 +52,13 @@ public class PlayerActivity extends Activity {
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener)visibility->qualityButton.setVisibility(visibility));
         try{
             JSONObject movie=new JSONObject(getIntent().getStringExtra("movie"));JSONArray sources=movie.getJSONArray("sources");int chosen=getIntent().getIntExtra("index",0);JSONObject selected=sources.getJSONObject(chosen);referer=movie.getString("url");
+            String version = selected.optString("audioVersion");
             for(int i=0;i<sources.length();i++){
+                if (!version.isEmpty() && i != chosen) continue;
                 JSONObject source=sources.getJSONObject(i);if(!source.optString("season").equals(selected.optString("season"))||!source.optString("language").equals(selected.optString("language")))continue;
-                if(i==chosen)index=playlist.size();String url=source.getString("url");String title=movie.getString("title")+(source.optString("episode").isEmpty()?"":" · "+source.optString("episode"));
+                if(i==chosen)index=playlist.size();String url=source.getString("url");
+                String part = version.isEmpty() ? source.optString("episode") : version;
+                String title = movie.getString("title") + (part.isEmpty() ? "" : " · " + part);
                 playlist.add(new MediaItem.Builder().setUri(url).setMediaId(url).setMimeType(url.contains(".m3u8")?MimeTypes.APPLICATION_M3U8:MimeTypes.VIDEO_MP4).setMediaMetadata(new MediaMetadata.Builder().setTitle(title).build()).build());
             }
             position=getSharedPreferences("progress",0).getLong(selected.getString("url"),0);

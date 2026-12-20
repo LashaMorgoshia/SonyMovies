@@ -67,7 +67,8 @@ class CastManager:
     def play(self, movie, source, start=0):
         if not self.cast:
             raise ValueError("ჯერ აირჩიე ტელევიზორი.")
-        title = movie["title"] + (" · " + source["episode"] if source["episode"] else "")
+        part = source.get("audioVersion") or source["episode"]
+        title = movie["title"] + (" · " + part if part else "")
         # quick_play waits for the receiver's LOAD response and propagates failures.
         self.cast.media_controller.quick_play(media_id=source["url"], media_type=source["contentType"],
                                              timeout=25, title=title, thumb=movie["image"] or None,

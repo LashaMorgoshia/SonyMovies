@@ -197,17 +197,37 @@ public class MainActivity extends Activity {
         JSONArray sources=current.optJSONArray("sources");
         if(sources==null || sources.length()==0){body.addView(text(current.optBoolean("externalOnly")?"ამ გვერდზე მხოლოდ გარე ფლეერებია. Movie Night-ის ფლეერისთვის პირდაპირი ვიდეონაკადი ვერ მოიძებნა.":"ამ გვერდზე Movie Night-ის ფლეერისთვის პირდაპირი ვიდეონაკადი ვერ მოიძებნა.",16,MUTED));back.requestFocus();scroll.scrollTo(0,0);return;}
         TextView quality=button("ხარისხი: "+VideoQuality.label(VideoQuality.preferred(getSharedPreferences("playback",0)))+"  ▾",()->{});
-        quality.setOnClickListener(v->showMovieQuality(quality,sources.optJSONObject(0)));linkSidebar(quality);LinearLayout.LayoutParams qualityParams=new LinearLayout.LayoutParams(-2,-2);qualityParams.setMargins(0,0,0,dp(8));body.addView(quality,qualityParams);
+        quality.setOnClickListener(v->chooseQualitySource(quality,sources));linkSidebar(quality);LinearLayout.LayoutParams qualityParams=new LinearLayout.LayoutParams(-2,-2);qualityParams.setMargins(0,0,0,dp(8));body.addView(quality,qualityParams);
         String section="";LinearLayout row=null;int count=0;boolean first=true;
         for(int i=0;i<sources.length();i++){
             JSONObject source=sources.optJSONObject(i);String group=source.optString("season")+"|"+source.optString("language");
             if(!group.equals(section)){section=group;String season=source.optString("season");TextView label=text((season.isEmpty()?"ფილმი":"სეზონი "+season)+"  /  "+source.optString("language"),16,GREEN);label.setPadding(0,dp(15),0,dp(12));body.addView(label);count=0;row=null;}
             if(count%5==0){row=new LinearLayout(this);row.setPadding(0,0,0,dp(10));body.addView(row);}
-            String name=source.optString("episode");if(name.isEmpty())name=source.optString("url").contains(".m3u8")?"▶  ყურება":"▶  ყურება · "+source.optString("quality","ორიგინალი");
+            String version = source.optString("audioVersion");
+            String name = source.optString("episode");
+            if (!version.isEmpty()) name = "▶  ყურება · " + version;
+            else if (name.isEmpty()) name = source.optString("url").contains(".m3u8") ? "▶  ყურება" : "▶  ყურება · " + source.optString("quality","ორიგინალი");
             int index=i;TextView play=button(name,()->launch(index));play.setOnClickListener(v->{playerReturnFocus=v;launch(index);});if(count%5==0)linkSidebar(play);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(58),1);p.setMargins(0,0,dp(10),0);row.addView(play,p);count++;
             if(first){play.requestFocus();first=false;}
         }scroll.scrollTo(0,0);
     }
+    private void chooseQualitySource(TextView button, JSONArray sources) {
+        Map<String, JSONObject> versions = new LinkedHashMap<>();
+        for (int i = 0; i < sources.length(); i++) {
+            JSONObject source = sources.optJSONObject(i);
+            String version = source.optString("audioVersion");
+            if (!version.isEmpty() && !versions.containsKey(version)) versions.put(version, source);
+        }
+        if (versions.size() < 2) {
+            showMovieQuality(button, sources.optJSONObject(0));
+            return;
+        }
+        String[] names = versions.keySet().toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle("რომელი ვერსიის ხარისხი?")
+            .setItems(names, (dialog, index) -> showMovieQuality(button, versions.get(names[index])))
+            .setNegativeButton("დახურვა", null).show();
+    }
+
     private void showMovieQuality(TextView button,JSONObject source){
         if(source==null||current==null)return;
         final int g=generation;final String referer=current.optString("url");button.setEnabled(false);button.setText("ხარისხები იტვირთება…");

@@ -93,32 +93,39 @@ def parse_movie(html, url, load_languages=None):
     title = text("h1", meta("og:title").split("|")[0]).replace(" - ქართულად", "").strip()
     entries, seen = [], set()
 
-    def walk(value, season="", episode="", language="ქართული"):
+    def walk(value, season="", episode="", language="ქართული", audio_version=""):
         if isinstance(value, list):
             for item in value:
-                walk(item, season, episode, language)
+                walk(item, season, episode, language, audio_version)
         elif isinstance(value, dict):
             label = language if "file" in value else value.get("label", language)
             name = value.get("title", episode)
             source = media_url(value.get("file", ""))
             if source:
-                key = (source, season, name, label)
+                key = (source, season, name, label, audio_version)
                 if key not in seen:
                     seen.add(key)
                     entries.append({"id": str(len(entries)), "url": source, "season": str(season),
                                     "episode": name, "language": label, "quality": value.get("label", "ავტომატური"),
                                     "contentType": "application/x-mpegURL" if ".m3u8" in source else "video/mp4"})
+                    if audio_version:
+                        entries[-1]["audioVersion"] = audio_version
             for key, item in value.items():
                 if isinstance(item, (dict, list)):
-                    walk(item, key if key.isdigit() else season, name, label)
+                    walk(item, key if key.isdigit() else season, name, label, audio_version)
 
     decoder = json.JSONDecoder()
     movie_token = ""
+    audio_groups = []
     for script in soup.find_all("script"):
         raw = script.string or script.get_text()
         for match in re.finditer(r"\b(movie|playlist|sources)\s*:\s*", raw):
             try:
                 config, _ = decoder.raw_decode(raw[match.end():].lstrip())
+                if match[1] == "playlist" and isinstance(config, dict) and script.find_parent(
+                        class_="language-player-panel", attrs={"data-player-id": "dubleaudio"}):
+                    audio_groups.extend(group for group in config.values() if isinstance(group, list))
+                    continue
                 if not movie_token and match[1] == "movie" and isinstance(config, list) and config:
                     first = config[0]
                     if isinstance(first, dict) and isinstance(first.get("_lazyMovie"), str):
@@ -126,9 +133,32 @@ def parse_movie(html, url, load_languages=None):
                 walk(config)
             except (ValueError, TypeError):
                 continue
+    lookup_error = None
     if not entries and movie_token and load_languages is not None:
-        walk(load_languages(movie_token))
-    if not entries and not movie_token:
+        try:
+            walk(load_languages(movie_token))
+        except (requests.RequestException, ValueError) as error:
+            lookup_error = error
+    loaded = {}
+    for group in audio_groups:
+        for index, version in enumerate(group, start=1):
+            if not isinstance(version, dict):
+                continue
+            languages = version.get("languages")
+            token = version.get("_lazyEpisode")
+            if not languages and isinstance(token, str) and token and load_languages is not None:
+                try:
+                    if token not in loaded:
+                        loaded[token] = load_languages(token)
+                    languages = loaded[token]
+                except (requests.RequestException, ValueError) as error:
+                    lookup_error = error
+                    continue
+            name = str(version.get("title") or "").strip() or f"ვერსია {index}"
+            walk(languages, audio_version=name)
+    if not entries and lookup_error is not None:
+        raise lookup_error
+    if not entries and not (movie_token or audio_groups):
         for raw in re.findall(r'https?[^\s<>"\']+\.(?:m3u8|mp4)(?:\?[^\s<>"\']*)?', html.replace("\\/", "/")):
             source = media_url(raw)
             if source and source not in seen:

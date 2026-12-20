@@ -74,6 +74,34 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(movie["sources"], [])
         self.assertTrue(movie["notice"])
 
+    def test_home_alone_returns_both_named_recordings_in_site_order(self):
+        html = (FIXTURES / "home-alone.html").read_text()
+        responses = json.loads((FIXTURES / "home-alone-languages.json").read_text())
+        load = Mock(side_effect=lambda token: responses[token]["languages"])
+        movie = parse_movie(html, EXAMPLE, load)
+        self.assertEqual([c.args[0] for c in load.call_args_list], ["fixture-original", "fixture-voiceover"])
+        self.assertEqual(movie["title"], "მარტო სახლში")
+        self.assertEqual(movie["notice"], "")
+        self.assertEqual([s["audioVersion"] for s in movie["sources"]], ["ორიგინალი", "ჩახმოვანებული"])
+        for index, token in enumerate(("fixture-original", "fixture-voiceover")):
+            source = movie["sources"][index]
+            self.assertEqual((source["season"], source["episode"], source["language"], source["id"]), ("", "", "ქართული", str(index)))
+            self.assertEqual(source["url"], responses[token]["languages"][0]["sources"][0]["file"])
+
+    def test_inline_recording_survives_failed_lookup_for_other_version(self):
+        html = (FIXTURES / "home-alone.html").read_text()
+        original = json.loads((FIXTURES / "home-alone-languages.json").read_text())["fixture-original"]["languages"]
+        html = html.replace('"languages":[]', '"languages":' + json.dumps(original), 1)
+        load = Mock(side_effect=ValueError("temporary failure"))
+        movie = parse_movie(html, EXAMPLE, load)
+        load.assert_called_once_with("fixture-voiceover")
+        self.assertEqual([s["audioVersion"] for s in movie["sources"]], ["ორიგინალი"])
+
+    def test_all_failed_audio_lookups_allow_retry(self):
+        html = (FIXTURES / "home-alone.html").read_text()
+        with self.assertRaisesRegex(ValueError, "temporary failure"):
+            parse_movie(html, EXAMPLE, Mock(side_effect=ValueError("temporary failure")))
+
     def test_untrusted_urls_rejected(self):
         for url in ["http://mykadri.tv/a", "https://mykadri.tv.evil.test/", "https://127.0.0.1/", "https://user@mykadri.tv/", "https://mykadri.tv:8000/",
                     "https://mykadri.ai.evil.test/", "http://mykadri.ai/", "https://user@mykadri.ai/", "https://mykadri.ai:8000/"]:

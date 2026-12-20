@@ -5,6 +5,9 @@ import static org.junit.Assert.*;
 import org.json.*;
 import org.jsoup.Jsoup;
 import java.nio.file.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 public class RepositoryTest {
     private String fixture(String name) throws Exception { return new String(Files.readAllBytes(Paths.get(System.getProperty("fixtureDir"),name)),java.nio.charset.StandardCharsets.UTF_8); }
@@ -66,6 +69,46 @@ public class RepositoryTest {
         Repository.parseMovie(Jsoup.parse(fixture("village.html")), Repository.HOME, token -> {
             throw new java.io.IOException("temporary failure");
         });
+    }
+    @Test public void homeAloneHasTwoNamedMovieVersionsInSiteOrder() throws Exception {
+        JSONObject responses = new JSONObject(fixture("home-alone-languages.json"));
+        List<String> requested = new ArrayList<>();
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(fixture("home-alone.html")), Repository.HOME, token -> {
+            requested.add(token);
+            return responses.optJSONObject(token).optJSONArray("languages");
+        });
+        assertEquals(Arrays.asList("fixture-original", "fixture-voiceover"), requested);
+        assertEquals("მარტო სახლში", movie.getString("title"));
+        assertFalse(movie.getBoolean("externalOnly"));
+        JSONArray sources = movie.getJSONArray("sources");
+        assertEquals(2, sources.length());
+        for (int i = 0; i < sources.length(); i++) {
+            JSONObject source = sources.getJSONObject(i);
+            assertEquals(Arrays.asList("ორიგინალი", "ჩახმოვანებული").get(i), source.getString("audioVersion"));
+            assertEquals("", source.getString("season"));
+            assertEquals("", source.getString("episode"));
+            assertEquals("ქართული", source.getString("language"));
+            assertEquals(String.valueOf(i), source.getString("id"));
+            assertEquals(responses.getJSONObject(requested.get(i)).getJSONArray("languages").getJSONObject(0)
+                .getJSONArray("sources").getJSONObject(0).getString("file"), source.getString("url"));
+        }
+    }
+    @Test public void oneUnavailableRecordingDoesNotHideTheOther() throws Exception {
+        JSONArray good = new JSONObject(fixture("home-alone-languages.json")).getJSONObject("fixture-voiceover").getJSONArray("languages");
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(fixture("home-alone.html")), Repository.HOME, token -> {
+            if ("fixture-original".equals(token)) throw new java.io.IOException("temporary failure");
+            return good;
+        });
+        JSONArray sources = movie.getJSONArray("sources");
+        assertEquals(1, sources.length());
+        assertEquals("ჩახმოვანებული", sources.getJSONObject(0).getString("audioVersion"));
+    }
+    @Test public void aMovieAudioPlaylistCannotFallBackToATrailerOrIframe() throws Exception {
+        String html = fixture("home-alone.html") + "<video src='https://cdn.mykadri.net/trailer.mp4'></video>";
+        JSONArray invalid = new JSONArray("[{\"label\":\"ქართული\",\"sources\":[{\"file\":\"https://example.test/embed.mp4\"}]}]");
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(html), Repository.HOME, token -> invalid);
+        assertEquals(0, movie.getJSONArray("sources").length());
+        assertFalse(movie.getBoolean("externalOnly"));
     }
     @Test public void movieWrapperKeepsLanguageAndQuality() throws Exception {
         String html="<h1>ფილმი</h1><script>let x={movie:[{\"label\":\"ინგლისური\",\"sources\":[{\"file\":\"https://cdn2.justfile.store/a.m3u8\",\"label\":\"1080p\"}]}]};</script>";
