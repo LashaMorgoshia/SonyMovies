@@ -2,6 +2,7 @@ package ge.kadri.tv;
 
 import android.net.Uri;
 import androidx.media3.common.C;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.*;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
@@ -11,6 +12,22 @@ import java.util.*;
 /** Detect HTTP 200 responses with empty HLS segments so the player can switch tracks. */
 @UnstableApi
 final class VideoDataSource implements DataSource {
+    static boolean isTemporaryFailure(PlaybackException error) {
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) return true;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                return isTemporaryStatus(((HttpDataSource.InvalidResponseCodeException) cause).responseCode);
+            }
+        }
+        return false;
+    }
+
+    static boolean isTemporaryStatus(int status) {
+        return status == 408 || status == 429 || status == 500 || status == 502
+                || status == 503 || status == 504;
+    }
+
     static final class EmptySegmentException extends EOFException {
         EmptySegmentException() { super("The video server returned an empty HLS segment"); }
     }

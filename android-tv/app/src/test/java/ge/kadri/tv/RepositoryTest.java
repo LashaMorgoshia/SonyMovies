@@ -16,6 +16,74 @@ public class RepositoryTest {
         assertEquals("ვიჟენქვესთი",movie.getString("title"));JSONArray sources=movie.getJSONArray("sources");assertEquals(6,sources.length());
         for(int i=0;i<6;i++){JSONObject s=sources.getJSONObject(i);assertEquals("სერია "+(i+1),s.getString("episode"));assertEquals("ქართული",s.getString("language"));assertEquals("1",s.getString("season"));}
     }
+    private static JSONArray episodeLanguages(String token) throws org.json.JSONException {
+        JSONObject file = new JSONObject().put("type", "hls")
+            .put("file", "https://storage.mykadricdn.store/fixture/" + token + ".m3u8?sid=fixture");
+        return new JSONArray().put(new JSONObject().put("label", "ქართული").put("sources", new JSONArray().put(file)));
+    }
+    @Test public void abcMurdersResolvesAllThreeEpisodesInOrder() throws Exception {
+        List<String> calls = new ArrayList<>();
+        List<JSONArray> responses = Arrays.asList(episodeLanguages("abc-one"), episodeLanguages("abc-two"), episodeLanguages("abc-three"));
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(fixture("abc-murders.html")), Repository.HOME, token -> {
+            calls.add(token);
+            return responses.get(calls.size() - 1);
+        });
+        assertFalse(movie.getBoolean("externalOnly"));
+        assertEquals(Arrays.asList("abc-one", "abc-two", "abc-three"), calls);
+        JSONArray sources = movie.getJSONArray("sources");
+        assertEquals(3, sources.length());
+        for (int i = 0; i < sources.length(); i++) {
+            JSONObject source = sources.getJSONObject(i);
+            assertEquals(String.valueOf(i), source.getString("id"));
+            assertEquals("1", source.getString("season"));
+            assertEquals("სერია " + (i + 1), source.getString("episode"));
+            assertEquals("ქართული", source.getString("language"));
+            assertFalse(source.has("audioVersion"));
+            assertTrue(source.getString("url").endsWith("/" + calls.get(i) + ".m3u8?sid=fixture"));
+        }
+    }
+    @Test public void unavailableEpisodesDoNotRenumberOthersOrHideInlineSources() throws Exception {
+        String html = fixture("abc-murders.html").replace("\"languages\":[],\"_lazyEpisode\":\"abc-two\"",
+            "\"languages\":" + episodeLanguages("inline"));
+        JSONArray last = episodeLanguages("abc-three");
+        JSONArray sources = Repository.parseMovie(Jsoup.parse(html), Repository.HOME, token -> {
+            if ("abc-one".equals(token)) throw new java.io.IOException("offline");
+            assertEquals("abc-three", token);
+            return last;
+        }).getJSONArray("sources");
+        assertEquals(2, sources.length());
+        assertEquals("სერია 2", sources.getJSONObject(0).getString("episode"));
+        assertEquals("სერია 3", sources.getJSONObject(1).getString("episode"));
+    }
+    @Test public void untrustedEpisodeSourcesNeverFallBackToTrailers() throws Exception {
+        String html = fixture("abc-murders.html") + "<video src='https://cdn.mykadri.net/trailer.mp4'></video>";
+        JSONArray invalid = new JSONArray("[{\"sources\":[{\"file\":\"https://example.test/playlist.m3u8\"}]}]");
+        JSONObject movie = Repository.parseMovie(Jsoup.parse(html), Repository.HOME, token -> invalid);
+        assertEquals(0, movie.getJSONArray("sources").length());
+        assertFalse(movie.getBoolean("externalOnly"));
+    }
+    @Test public void sharedEpisodeLookupKeepsSeparateSeasons() throws Exception {
+        String html = "<h1>სერიალი</h1><script>playlist: {"
+            + "\"1\":[{\"title\":\"სერია 3\",\"sources\":[],\"_lazyEpisode\":\"shared\"}],"
+            + "\"2\":[{\"_lazyEpisode\":\"shared\"}]}</script>";
+        List<String> calls = new ArrayList<>();
+        JSONArray languages = episodeLanguages("shared");
+        JSONArray sources = Repository.parseMovie(Jsoup.parse(html), Repository.HOME, token -> {
+            calls.add(token);
+            return languages;
+        }).getJSONArray("sources");
+        assertEquals(Arrays.asList("shared"), calls);
+        assertEquals(2, sources.length());
+        assertEquals("1", sources.getJSONObject(0).getString("season"));
+        assertEquals("სერია 3", sources.getJSONObject(0).getString("episode"));
+        assertEquals("2", sources.getJSONObject(1).getString("season"));
+        assertEquals("სერია 1", sources.getJSONObject(1).getString("episode"));
+    }
+    @Test(expected=java.io.IOException.class) public void allEpisodeLookupsFailingAllowsRetry() throws Exception {
+        Repository.parseMovie(Jsoup.parse(fixture("abc-murders.html")), Repository.HOME, token -> {
+            throw new java.io.IOException("unavailable");
+        });
+    }
     @Test public void qualityIsNotTreatedAsLanguage() throws Exception {
         String html="<h1>ფილმი</h1><script>let x={sources:[{\"file\":\"https://cdn.mykadri.net/a.mp4\",\"label\":\"1080p\"}]};</script>";
         JSONObject source=Repository.parseMovie(Jsoup.parse(html),Repository.EXAMPLE).getJSONArray("sources").getJSONObject(0);

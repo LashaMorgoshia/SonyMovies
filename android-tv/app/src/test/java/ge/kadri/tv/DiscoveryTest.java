@@ -14,6 +14,20 @@ public class DiscoveryTest {
         assertEquals(Arrays.asList(720),VideoQuality.parseHeights("#EXT-X-STREAM-INF:RESOLUTION=1280x720\na.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nb.m3u8"));
     }
     @Test public void singleRenditionDoesNotInventHigherQualities(){assertTrue(VideoQuality.parseHeights("#EXTM3U\n#EXTINF:4,\nvideo.ts\n").isEmpty());}
+    @Test public void recoveryOffersTheMinimumAndOnlyGenuineLowerSteps(){
+        List<Integer> heights=Arrays.asList(1080,480,720,360);
+        assertEquals(360,VideoQuality.minimum(heights));
+        assertEquals(720,VideoQuality.intermediate(1080,heights));
+        assertEquals(480,VideoQuality.intermediate(720,heights));
+        assertEquals(0,VideoQuality.intermediate(480,heights));
+        assertEquals(0,VideoQuality.intermediate(360,heights));
+    }
+    @Test public void singleAndUnknownTracksNeverSuggestAnUpgrade(){
+        assertEquals(480,VideoQuality.minimum(Collections.singletonList(480)));
+        assertEquals(0,VideoQuality.intermediate(480,Collections.singletonList(480)));
+        assertEquals(VideoQuality.MINIMUM,VideoQuality.minimum(Collections.emptyList()));
+        assertEquals(0,VideoQuality.intermediate(0,Arrays.asList(480,720,1080)));
+    }
     @Test public void launcherMovieLinkRoundTripsThePageUrl(){
         String url="https://mykadri.ai/2717-guardians.html?lang=geo&source=1";assertEquals(url,DeepLinks.movieUrl(DeepLinks.movie(url)));
         assertEquals(url,DeepLinks.movieUrl("kadritv://movie?url=https%3A%2F%2Fmykadri.tv%2F2717-guardians.html%3Flang%3Dgeo%26source%3D1"));

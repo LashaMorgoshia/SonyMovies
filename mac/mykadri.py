@@ -116,15 +116,19 @@ def parse_movie(html, url, load_languages=None):
 
     decoder = json.JSONDecoder()
     movie_token = ""
-    audio_groups = []
+    playlist_groups = []
     for script in soup.find_all("script"):
         raw = script.string or script.get_text()
         for match in re.finditer(r"\b(movie|playlist|sources)\s*:\s*", raw):
             try:
                 config, _ = decoder.raw_decode(raw[match.end():].lstrip())
-                if match[1] == "playlist" and isinstance(config, dict) and script.find_parent(
-                        class_="language-player-panel", attrs={"data-player-id": "dubleaudio"}):
-                    audio_groups.extend(group for group in config.values() if isinstance(group, list))
+                if match[1] == "playlist" and isinstance(config, dict):
+                    audio = script.find_parent(class_="language-player-panel", attrs={"data-player-id": "dubleaudio"})
+                    for key, items in config.items():
+                        if isinstance(items, list) and (audio or key.isdigit()):
+                            playlist_groups.append(("" if audio else key, items))
+                        elif not audio:
+                            walk(items)
                     continue
                 if not movie_token and match[1] == "movie" and isinstance(config, list) and config:
                     first = config[0]
@@ -140,25 +144,35 @@ def parse_movie(html, url, load_languages=None):
         except (requests.RequestException, ValueError) as error:
             lookup_error = error
     loaded = {}
-    for group in audio_groups:
-        for index, version in enumerate(group, start=1):
-            if not isinstance(version, dict):
+    for season, group in playlist_groups:
+        for index, item in enumerate(group, start=1):
+            if not isinstance(item, dict):
                 continue
-            languages = version.get("languages")
-            token = version.get("_lazyEpisode")
-            if not languages and isinstance(token, str) and token and load_languages is not None:
+            languages = item.get("languages")
+            token = item.get("_lazyEpisode")
+            token = token if isinstance(token, str) else ""
+            if season:
+                before = len(entries)
+                walk(item, season=season)
+                if not token or len(entries) > before:
+                    continue
+            if not languages and token and load_languages is not None:
                 try:
                     if token not in loaded:
                         loaded[token] = load_languages(token)
                     languages = loaded[token]
                 except (requests.RequestException, ValueError) as error:
+                    loaded[token] = None
                     lookup_error = error
                     continue
-            name = str(version.get("title") or "").strip() or f"ვერსია {index}"
-            walk(languages, audio_version=name)
+            name = str(item.get("title") or "").strip()
+            if season:
+                walk(languages, season=season, episode=name or f"სერია {index}")
+            else:
+                walk(languages, audio_version=name or f"ვერსია {index}")
     if not entries and lookup_error is not None:
         raise lookup_error
-    if not entries and not (movie_token or audio_groups):
+    if not entries and not (movie_token or playlist_groups):
         for raw in re.findall(r'https?[^\s<>"\']+\.(?:m3u8|mp4)(?:\?[^\s<>"\']*)?', html.replace("\\/", "/")):
             source = media_url(raw)
             if source and source not in seen:

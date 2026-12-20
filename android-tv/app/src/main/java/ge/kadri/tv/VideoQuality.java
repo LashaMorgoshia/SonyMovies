@@ -8,10 +8,25 @@ import java.util.regex.*;
 
 /** Read actual HLS variants instead of trusting the movie page's quality label. */
 final class VideoQuality {
+    // A temporary playback choice. Re-evaluate it when the next set of tracks arrives.
+    static final int MINIMUM = -1;
     static final Pattern RESOLUTION=Pattern.compile("(?:^|,)RESOLUTION=\\d+x(\\d+)(?:,|$)");
     static int preferred(SharedPreferences prefs){return prefs.contains("qualityHeight")?prefs.getInt("qualityHeight",0):prefs.getInt("quality",0)==1?720:0;}
     static void save(SharedPreferences prefs,int height){prefs.edit().putInt("qualityHeight",height).apply();}
     static String label(int height){return height>0?height+"p":"ავტომატური · 1080p-მდე";}
+
+    static int minimum(List<Integer> supported) {
+        return supported.isEmpty() ? MINIMUM : Collections.min(supported);
+    }
+
+    /** Offer a smaller step as well if it is distinct from the minimum. */
+    static int intermediate(int current, List<Integer> supported) {
+        int minimum = minimum(supported), lower = 0;
+        for (int height : supported) {
+            if (height > minimum && height < current && height > lower) lower = height;
+        }
+        return lower;
+    }
 
     static List<Integer> parseHeights(String playlist){
         TreeSet<Integer> heights=new TreeSet<>();

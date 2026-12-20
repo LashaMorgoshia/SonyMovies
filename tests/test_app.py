@@ -13,6 +13,42 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class ParserTest(unittest.TestCase):
+    def test_abc_murders_resolves_each_georgian_episode_in_order(self):
+        html = (FIXTURES / "abc-murders.html").read_text()
+        def load(token):
+            return [{"label": "ქართული", "sources": [{"type": "hls", "file":
+                    f"https://storage.mykadricdn.store/fixture/{token}.m3u8?sid=fixture"}]}]
+        loader = Mock(side_effect=load)
+        sources = parse_movie(html, EXAMPLE, loader)["sources"]
+        tokens = ["abc-one", "abc-two", "abc-three"]
+        self.assertEqual([call.args[0] for call in loader.call_args_list], tokens)
+        self.assertEqual(len(sources), 3)
+        for i, source in enumerate(sources):
+            self.assertEqual((source["id"], source["season"], source["episode"], source["language"]),
+                             (str(i), "1", f"სერია {i + 1}", "ქართული"))
+            self.assertEqual(source["url"], load(tokens[i])[0]["sources"][0]["file"])
+            self.assertEqual(source["contentType"], "application/x-mpegURL")
+            self.assertNotIn("audioVersion", source)
+
+    def test_mixed_seasons_skip_failed_lookup_and_reuse_repeated_token(self):
+        html = """<h1>სერიალი</h1><script>playlist: {
+            "1":[{"title":"სერია 1","_lazyEpisode":"offline"},
+                 {"title":"სერია 2","languages":[{"sources":[{"file":"https://cdn.mykadri.net/two.mp4"}]}]},
+                 {"title":"სერია 3","sources":[],"_lazyEpisode":"shared"}],
+            "2":[{"_lazyEpisode":"shared"}]}</script>"""
+        loader = Mock(side_effect=[ValueError("offline"), [{"sources": [{"file": "https://cdn.mykadri.net/ok.m3u8"}]}]])
+        sources = parse_movie(html, EXAMPLE, loader)["sources"]
+        self.assertEqual(loader.call_count, 2)
+        self.assertEqual([(s["season"], s["episode"]) for s in sources],
+                         [("1", "სერია 2"), ("1", "სერია 3"), ("2", "სერია 1")])
+
+    def test_episodes_never_fall_back_to_untrusted_sources_or_trailers(self):
+        html = (FIXTURES / "abc-murders.html").read_text() + '<video src="https://cdn.mykadri.net/trailer.mp4"></video>'
+        invalid = [{"sources": [{"file": "https://example.test/invalid.m3u8"}]}]
+        self.assertEqual(parse_movie(html, EXAMPLE, lambda token: invalid)["sources"], [])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            parse_movie(html, EXAMPLE, Mock(side_effect=ValueError("unavailable")))
+
     def test_real_series_preserves_episode_order_and_language(self):
         movie = parse_movie((FIXTURES / "visionquest.html").read_text(), EXAMPLE)
         self.assertEqual(movie["title"], "ვიჟენქვესთი")

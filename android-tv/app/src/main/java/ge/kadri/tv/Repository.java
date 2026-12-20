@@ -109,17 +109,23 @@ public final class Repository {
     static JSONObject parseMovie(Document doc, String url, MovieLanguages loader) throws Exception {
         JSONArray sources = new JSONArray(); Set<String> seen = new HashSet<>();
         String movieToken = "";
-        List<JSONArray> audioGroups = new ArrayList<>();
+        List<PlaylistGroup> groups = new ArrayList<>();
         for (Element script: doc.select("script")) {
             String raw=script.data(); Matcher m=CONFIG.matcher(raw);
             while(m.find()) {
                 try {
                     Object config = new JSONTokener(raw.substring(m.end())).nextValue();
-                    if ("playlist".equals(m.group(1)) && config instanceof JSONObject && script.closest(AUDIO_PANEL) != null) {
+                    if ("playlist".equals(m.group(1)) && config instanceof JSONObject) {
                         JSONObject playlist = (JSONObject) config;
+                        boolean audio = script.closest(AUDIO_PANEL) != null;
                         for (Iterator<String> keys = playlist.keys(); keys.hasNext();) {
-                            JSONArray versions = playlist.optJSONArray(keys.next());
-                            if (versions != null) audioGroups.add(versions);
+                            String key = keys.next();
+                            JSONArray items = playlist.optJSONArray(key);
+                            if (items != null && (audio || key.matches("\\d+"))) {
+                                groups.add(new PlaylistGroup(audio ? "" : key, items));
+                            } else if (!audio) {
+                                walk(playlist.get(key), "", "", "ქართული", "", sources, seen);
+                            }
                         }
                         continue;
                     }
@@ -139,9 +145,9 @@ public final class Repository {
                 movieFailure = error;
             }
         }
-        addAudioVersions(audioGroups, loader, sources, seen);
+        addPlaylists(groups, loader, sources, seen);
         if (sources.length() == 0 && movieFailure != null) throw movieFailure;
-        boolean hasPlayerConfig = !movieToken.isEmpty() || !audioGroups.isEmpty();
+        boolean hasPlayerConfig = !movieToken.isEmpty() || !groups.isEmpty();
         if (sources.length()==0 && !hasPlayerConfig) {
             Matcher links=Pattern.compile("https?[^\\s<>\"']+\\.(?:m3u8|mp4)(?:\\?[^\\s<>\"']*)?").matcher(doc.html().replace("\\/", "/"));
             while(links.find()) { String source=mediaUrl(links.group()); if(source!=null && seen.add(source)) sources.put(new JSONObject().put("id",String.valueOf(sources.length())).put("url",source).put("season", "").put("episode", "").put("language", "ქართული").put("quality", "ავტომატური")); }
@@ -157,30 +163,45 @@ public final class Repository {
         return new JSONObject().put("title",title).put("englishTitle",text(doc,".fullstory-title-en")).put("description",meta(doc,"og:description")).put("image",meta(doc,"og:image")).put("url",url).put("sources",sources).put("externalOnly",sources.length()==0&&!hasPlayerConfig&&hasEmbeddedPlayer);
     }
 
-    // MyKadri's multi-audio movie panel lists alternate recordings as episodes of season 1.
-    private static void addAudioVersions(List<JSONArray> groups, MovieLanguages loader, JSONArray out, Set<String> seen)
+    // Only the multi-audio panel uses a season as a list of alternate movie recordings.
+    private static final class PlaylistGroup {
+        final String season;
+        final JSONArray items;
+        PlaylistGroup(String season, JSONArray items) { this.season = season; this.items = items; }
+    }
+
+    private static void addPlaylists(List<PlaylistGroup> groups, MovieLanguages loader, JSONArray out, Set<String> seen)
             throws JSONException, IOException {
         IOException lookupFailure = null;
         Map<String, JSONArray> loaded = new HashMap<>();
-        for (JSONArray versions : groups) {
-            for (int i = 0; i < versions.length(); i++) {
-                JSONObject version = versions.optJSONObject(i);
-                if (version == null) continue;
-                JSONArray languages = version.optJSONArray("languages");
-                Object rawToken = version.opt("_lazyEpisode");
+        for (PlaylistGroup group : groups) {
+            boolean audio = group.season.isEmpty();
+            for (int i = 0; i < group.items.length(); i++) {
+                JSONObject item = group.items.optJSONObject(i);
+                if (item == null) continue;
+                JSONArray languages = item.optJSONArray("languages");
+                Object rawToken = item.opt("_lazyEpisode");
                 String token = rawToken instanceof String ? (String) rawToken : "";
+                if (!audio) {
+                    // Keep inline episodes in place. An empty sources array is still a placeholder.
+                    int before = out.length();
+                    walk(item, group.season, "", "ქართული", "", out, seen);
+                    if (token.isEmpty() || out.length() > before) continue;
+                }
                 if ((languages == null || languages.length() == 0) && loader != null && !token.isEmpty()) {
                     try {
                         if (!loaded.containsKey(token)) loaded.put(token, loader.load(token));
                         languages = loaded.get(token);
                     } catch (IOException error) {
+                        loaded.put(token, null);
                         lookupFailure = error;
                         continue;
                     }
                 }
-                String name = version.optString("title").trim();
-                if (name.isEmpty()) name = "ვერსია " + (i + 1);
-                walk(languages, "", "", "ქართული", name, out, seen);
+                String name = item.optString("title").trim();
+                if (name.isEmpty()) name = (audio ? "ვერსია " : "სერია ") + (i + 1);
+                if (audio) walk(languages, "", "", "ქართული", name, out, seen);
+                else walk(languages, group.season, name, "ქართული", "", out, seen);
             }
         }
         if (out.length() == 0 && lookupFailure != null) throw lookupFailure;
